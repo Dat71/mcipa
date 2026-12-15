@@ -1,0 +1,47 @@
+name: Build MCIPA
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: mcipa-release
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout pinned Linux engine application
+        run: |
+          git clone https://github.com/swipt-automation/Swipterm.git upstream
+          git -C upstream checkout --detach bf2cbe1f34ac318cd84d72fb3ef45552f42b7a13
+      - name: Apply MCIPA overlay
+        run: python3 overlay/apply.py upstream
+      - name: Select Xcode
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks
+      - name: Build unsigned device app
+        working-directory: upstream
+        run: |
+          set -o pipefail
+          xcodebuild archive -project Swipterm.xcodeproj -scheme Swipterm -configuration Release -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/MCIPA.xcarchive" -skipMacroValidation -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO SWIPTERM_BUILD_CONDITION=SIDELOAD | tee "$RUNNER_TEMP/build.log"
+      - name: Package IPA
+        run: |
+          mkdir -p dist "$RUNNER_TEMP/ipa/Payload"
+          APP="$RUNNER_TEMP/MCIPA.xcarchive/Products/Applications/Swipterm.app"
+          test -d "$APP"
+          ditto "$APP" "$RUNNER_TEMP/ipa/Payload/MCIPA.app"
+          (cd "$RUNNER_TEMP/ipa" && zip -qry "$GITHUB_WORKSPACE/dist/MCIPA.ipa" Payload)
+          unzip -tq dist/MCIPA.ipa
+          shasum -a 256 dist/MCIPA.ipa
+      - name: Publish direct IPA download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="build-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$TAG" dist/MCIPA.ipa --target "$GITHUB_SHA" --title "MCIPA build $GITHUB_RUN_NUMBER" --notes "Unsigned experimental iOS build. Re-sign before installing. Source: pinned upstream and overlay in this repository."
+          echo "[Download MCIPA.ipa](https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/MCIPA.ipa)" >> "$GITHUB_STEP_SUMMARY"
