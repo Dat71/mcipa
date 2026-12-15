@@ -48,3 +48,16 @@ replace("Swipterm/Terminal/TerminalContainerView.swift",
             content
         }""",
         "        content")
+
+# Work around Swift 6.3.3 EarlyPerfInliner crash in ModalContinuation.deinit.
+# Scope to the app Release target, leaving SwiftPM packages and emulator optimized.
+p = root / "Swipterm.xcodeproj/project.pbxproj"
+s = p.read_text()
+anchor = "5D0000000000000000000604 /* Release */ = {"
+start = s.index(anchor)
+end = s.index("name = Release;", start)
+block = s[start:end]
+assert "PRODUCT_NAME = Swipterm;" in block and "SWIFT_OPTIMIZATION_LEVEL" not in block
+block = block.replace("PRODUCT_NAME = Swipterm;", 'PRODUCT_NAME = Swipterm;\n\t\t\t\tSWIFT_OPTIMIZATION_LEVEL = "-Onone";\n\t\t\t\tSWIFT_COMPILATION_MODE = singlefile;')
+s = s[:start] + block + s[end:]
+p.write_text(s)
