@@ -33,3 +33,18 @@ p.write_text(s)
 p = root / "Swipterm/Info.plist"
 s = p.read_text().replace("Linux programs in Swipterm can access your location, including in the background.", "MCIPA uses optional background location to keep the Linux server running when you switch apps.").replace("Linux programs in Swipterm can access your precise location when you request high accuracy.", "Linux programs may access precise location only when requested.")
 p.write_text(s)
+
+# Compatibility with the GitHub-hosted Xcode SDK: retain existing legacy drag/drop.
+p = root / "Swipterm/Terminal/ReorderableSessionStack.swift"
+s = p.read_text()
+start = s.index("            if #available(iOS 27.0, *) {")
+end = s.index("            } else if #available(iOS 16, *) {", start)
+s = s[:start] + "            if #available(iOS 16, *) {" + s[end + len("            } else if #available(iOS 16, *) {"):]
+p.write_text(s)
+replace("Swipterm/Terminal/TerminalContainerView.swift",
+        """        if #available(iOS 27.1, *) {
+            content.toolbarVerticalBehavior(.disabled)
+        } else {
+            content
+        }""",
+        "        content")
