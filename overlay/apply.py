@@ -1,0 +1,35 @@
+from pathlib import Path
+import shutil, sys
+
+root = Path(sys.argv[1])
+overlay = Path(__file__).resolve().parent
+def replace(path, old, new):
+    p = root / path
+    s = p.read_text()
+    if old not in s:
+        raise RuntimeError(f"Upstream anchor missing in {path}: {old}")
+    p.write_text(s.replace(old, new, 1))
+
+shutil.copyfile(overlay / "MCIPAPanel.swift", root / "Swipterm/MCIPAPanel.swift")
+replace("Swipterm/SwiptermApp.swift",
+        "TerminalContainerView(sessionManager: sessionManager, showSettings: $showSettings)",
+        """VStack(spacing: 0) {
+                        if system.state == .running {
+                            MCIPAPanel(services: services)
+                        }
+                        TerminalContainerView(sessionManager: sessionManager, showSettings: $showSettings)
+                    }""")
+replace("Swipterm/Terminal/TerminalSession.swift",
+        "    func close() {",
+        """    func mcipaSend(_ command: String) {
+        relay.sendInput(Data(command.utf8))
+    }
+
+    func close() {""")
+p = root / "Swipterm.xcodeproj/project.pbxproj"
+s = p.read_text().replace("INFOPLIST_KEY_CFBundleDisplayName = Swipterm;", "INFOPLIST_KEY_CFBundleDisplayName = MCIPA;").replace("PRODUCT_BUNDLE_IDENTIFIER = io.nekohasekai.swipterm;", "PRODUCT_BUNDLE_IDENTIFIER = io.dat71.mcipa;")
+p.write_text(s)
+# Retain upstream legal notice and change the visible permission purpose.
+p = root / "Swipterm/Info.plist"
+s = p.read_text().replace("Linux programs in Swipterm can access your location, including in the background.", "MCIPA uses optional background location to keep the Linux server running when you switch apps.").replace("Linux programs in Swipterm can access your precise location when you request high accuracy.", "Linux programs may access precise location only when requested.")
+p.write_text(s)
