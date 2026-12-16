@@ -36,8 +36,8 @@ jobs:
           APP="$RUNNER_TEMP/MCIPA.xcarchive/Products/Applications/Swipterm.app"
           test -d "$APP"
           EXECUTABLE=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$APP/Info.plist")
-          xcrun lipo -verify_arch arm64 "$APP/$EXECUTABLE"
-          xcrun lipo -info "$APP/$EXECUTABLE"
+          xcrun lipo "$APP/$EXECUTABLE" -verify_arch arm64
+          xcrun lipo "$APP/$EXECUTABLE" -info
           ditto "$APP" "$RUNNER_TEMP/ipa/Payload/MCIPA.app"
           (cd "$RUNNER_TEMP/ipa" && zip -qry "$GITHUB_WORKSPACE/dist/MCIPA.ipa" Payload)
           unzip -tq dist/MCIPA.ipa
@@ -48,4 +48,7 @@ jobs:
         run: |
           TAG="build-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           gh release create "$TAG" dist/MCIPA.ipa --target "$GITHUB_SHA" --title "MCIPA build $GITHUB_RUN_NUMBER" --notes "Unsigned experimental iOS build. Re-sign before installing. Source: pinned upstream and overlay in this repository."
-          echo "[Download MCIPA.ipa](https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/MCIPA.ipa)" >> "$GITHUB_STEP_SUMMARY"
+          DOWNLOAD_URL=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" \
+            --jq '.assets[] | select(.name == "MCIPA.ipa" and .state == "uploaded" and .size > 0) | .browser_download_url')
+          test -n "$DOWNLOAD_URL" || { echo "::error::MCIPA.ipa missing from release $TAG"; exit 1; }
+          echo "[Download MCIPA.ipa]($DOWNLOAD_URL)" | tee -a "$GITHUB_STEP_SUMMARY"
