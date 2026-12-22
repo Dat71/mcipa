@@ -15,7 +15,7 @@ struct LogTail {
     static let escape = try! NSRegularExpression(
         pattern: #"\x1B(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1B\\))"#)
     static let sensitive = try! NSRegularExpression(
-        pattern: #"(?i)(bearer\s+|(?:api[_ -]?key|access[_ -]?token|refresh[_ -]?token|token|password|secret|authorization)\s*[:=]\s*)[^\s,;]+"#)
+        pattern: #"(?i)(bearer\s+|(?:api[_ -]?key|access[_ -]?token|refresh[_ -]?token|token|password|secret|authorization)["']?\s*[:=]\s*)(?:(?:bearer|basic)\s+)?(?:"[^"]*"|'[^']*'|[^\s,;}]+)"#)
     static func filtered(_ text: String) -> String {
         let stripped = escape.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "")
         let safe = String(stripped.unicodeScalars.filter { $0.value == 9 || $0.value >= 32 && $0.value != 127 })

@@ -11,6 +11,8 @@ import Foundation
         let esc = String(UnicodeScalar(27)!)
         let cleaned = tail.push(Data(("\(esc)[31mok\(esc)[0m token=abc password: abc\r\n").utf8))
         require(cleaned == ["ok token=<ẩn> password: <ẩn>"], "filter secrets and ANSI before exporting")
+        let auth = tail.push(Data("Authorization: Bearer keep-this-private\n".utf8))
+        require(auth == ["Authorization: <ẩn>"], "do not leave the Bearer credential in text")
         let boom = (0..<800).map { "row-\($0)" }.joined(separator: "\n") + "\n"
         _ = tail.push(Data(boom.utf8))
         require(tail.lines.count == 400 && tail.lines.first?.text == "row-400", "bounded rendering window")
