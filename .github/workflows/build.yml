@@ -1,54 +1,58 @@
-name: Build MCIPA
+name: Build MCIPA Standalone
 on:
   push:
-    branches: [main]
+    branches: [standalone]
   workflow_dispatch:
 permissions:
   contents: write
 concurrency:
-  group: mcipa-release
+  group: mcipa-standalone
   cancel-in-progress: true
 jobs:
   build:
+    if: github.ref == 'refs/heads/standalone'
     runs-on: macos-26-intel
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: Checkout pinned Linux engine application
+      - name: Validate console and package launcher
         run: |
-          git clone https://github.com/swipt-automation/Swipterm.git upstream
-          git -C upstream checkout --detach bf2cbe1f34ac318cd84d72fb3ef45552f42b7a13
-      - name: Apply MCIPA overlay
-        run: python3 overlay/apply.py upstream
-      - name: Select Xcode
+          sh -n standalone/App/launch-server.sh
+          xcrun swiftc -swift-version 5 standalone/App/LogFile.swift standalone/Tests/LogTest.swift -o "$RUNNER_TEMP/log-test"
+          "$RUNNER_TEMP/log-test"
+      - name: Acquire pinned Alpine seed
+        working-directory: standalone
         run: |
-          uname -m
-          xcodebuild -version
-          xcodebuild -showsdks
-      - name: Build unsigned device app
-        working-directory: upstream
+          curl --fail --location --retry 2 https://dl-cdn.alpinelinux.org/alpine/v3.23/releases/aarch64/alpine-minirootfs-3.23.8-aarch64.tar.gz -o App/seed.tar.gz
+          echo '3f1bd6811370264cc363bb991ff15ac67621b239ea6e25ff2eb22af3d0641473  App/seed.tar.gz' | shasum -a 256 --check
+          python3 Tests/icon.py
+      - name: Build unsigned standalone iOS app
+        working-directory: standalone
         run: |
           set -o pipefail
-          xcodebuild archive -project Swipterm.xcodeproj -scheme Swipterm -configuration Release -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/MCIPA.xcarchive" -skipMacroValidation -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO SWIPTERM_BUILD_CONDITION=SIDELOAD | tee "$RUNNER_TEMP/build.log"
-      - name: Package IPA
+          xcodebuild -version
+          xcodebuild archive -project MCIPA.xcodeproj -scheme MCIPA -configuration Release -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/MCIPA.xcarchive" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO | tee "$RUNNER_TEMP/standalone.log"
+      - name: Package and verify IPA
         run: |
           mkdir -p dist "$RUNNER_TEMP/ipa/Payload"
-          APP="$RUNNER_TEMP/MCIPA.xcarchive/Products/Applications/Swipterm.app"
+          APP="$RUNNER_TEMP/MCIPA.xcarchive/Products/Applications/MCIPA.app"
           test -d "$APP"
-          EXECUTABLE=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$APP/Info.plist")
-          xcrun lipo "$APP/$EXECUTABLE" -verify_arch arm64
-          xcrun lipo "$APP/$EXECUTABLE" -info
+          xcrun lipo "$APP/MCIPA" -verify_arch arm64
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")" = io.dat71.mcipa.standalone
+          test -f "$APP/seed.tar.gz"
+          test -f "$APP/launch-server.sh"
+          test -f "$APP/Assets.car"
+          if find "$APP" -iname '*ghostty*' -o -iname '*swiftterm*' | grep .; then exit 1; fi
           ditto "$APP" "$RUNNER_TEMP/ipa/Payload/MCIPA.app"
-          (cd "$RUNNER_TEMP/ipa" && zip -qry "$GITHUB_WORKSPACE/dist/MCIPA.ipa" Payload)
-          unzip -tq dist/MCIPA.ipa
-          shasum -a 256 dist/MCIPA.ipa
-      - name: Publish direct IPA download
+          (cd "$RUNNER_TEMP/ipa" && zip -qry "$GITHUB_WORKSPACE/dist/MCIPA-Standalone.ipa" Payload)
+          unzip -tq dist/MCIPA-Standalone.ipa
+          shasum -a 256 dist/MCIPA-Standalone.ipa
+      - name: Publish a separate direct IPA download
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="build-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          gh release create "$TAG" dist/MCIPA.ipa --target "$GITHUB_SHA" --title "MCIPA build $GITHUB_RUN_NUMBER" --notes "Unsigned experimental iOS build. Re-sign before installing. Source: pinned upstream and overlay in this repository."
-          DOWNLOAD_URL=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" \
-            --jq '.assets[] | select(.name == "MCIPA.ipa" and .state == "uploaded" and .size > 0) | .browser_download_url')
-          test -n "$DOWNLOAD_URL" || { echo "::error::MCIPA.ipa missing from release $TAG"; exit 1; }
-          echo "[Download MCIPA.ipa]($DOWNLOAD_URL)" | tee -a "$GITHUB_STEP_SUMMARY"
+          TAG="standalone-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          gh release create "$TAG" dist/MCIPA-Standalone.ipa --target "$GITHUB_SHA" --title "MCIPA Standalone • build $GITHUB_RUN_NUMBER" --prerelease --latest=false --notes "Unsigned iPhone build. A separate native app; legacy build #9 remains unchanged. Xcode archive and console tests do not verify installation, Java startup or a Minecraft join on an iPhone."
+          URL=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.assets[] | select(.name == "MCIPA-Standalone.ipa" and .state == "uploaded" and .size > 0) | .browser_download_url')
+          test -n "$URL"
+          echo "[Download MCIPA-Standalone.ipa]($URL)" | tee -a "$GITHUB_STEP_SUMMARY"
