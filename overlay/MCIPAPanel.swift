@@ -53,9 +53,9 @@ struct MCIPAPanel: View {
                 HStack {
                     Picker("Guest host", selection: $host) {
                         Text("Wi-Fi + this iPhone").tag("0.0.0.0")
-                        Text("This iPhone only").tag("127.0.0.1")
+                        Text("Guest loopback").tag("127.0.0.1")
                     }.pickerStyle(.menu)
-                    TextField("UDP port", text: $port)
+                    TextField("Join port", text: $port)
                         .keyboardType(.numberPad).textFieldStyle(.roundedBorder)
                 }.disabled(busy || serverSession != nil)
                 HStack {
@@ -88,14 +88,13 @@ struct MCIPAPanel: View {
                 HStack {
                     Text("This iPhone: 127.0.0.1:\(port)").font(.caption.monospaced())
                     Spacer()
-                    Button("Forward UDP") {
+                    Button("Forward ports") {
                         guard let p = validPort else { return }
-                        let failure = services.system.network.setForwarding(LinuxPort(.udp, p), enabled: true)
-                        status = failure == nil ? "Forward requested. Check Network panel and console." : "Port forwarding failed."
+                        status = requestForwarding(p)
                     }.font(.caption).disabled(validPort == nil)
                 }
                 if host == "0.0.0.0" {
-                    Text(wifiAddress.map { "Same Wi-Fi: \($0):\(port) / UDP" } ?? "Connect to Wi-Fi to show the LAN address.")
+                    Text(wifiAddress.map { "Same Wi-Fi: \($0):\(port)" } ?? "Connect to Wi-Fi to show the LAN address.")
                         .font(.caption.monospaced()).textSelection(.enabled)
                 }
                 if !status.isEmpty { Text(status).font(.caption).foregroundStyle(.secondary) }
@@ -118,9 +117,10 @@ struct MCIPAPanel: View {
         let title = cleanName
         let heap = [512,768,1024,1536].contains(ram) ? ram : 768
         let count = min(10, max(1, players))
+        let localIP = address == "0.0.0.0" ? (Self.currentWiFiAddress() ?? "127.0.0.1") : "127.0.0.1"
         let command = "/bin/sh -c " + Self.shellQuote(Self.serverScript)
             + " mcipa \(address) \(p) \(heap) \(count) " + Self.shellQuote(title)
-            + " " + (protocolID == "2259" ? "2259" : "2225")
+            + " " + (protocolID == "2259" ? "2259" : "2225") + " " + Self.shellQuote(localIP)
         busy = true
         status = "Preparing server. Watch the terminal."
         Task { @MainActor in
@@ -133,20 +133,31 @@ struct MCIPAPanel: View {
             }
             services.sessionManager.addSession(shortcut: TerminalShortcut(name: "MCIPA Server", command: command, icon: "gamecontroller"))
             let network = services.system.network
-            let target = LinuxPort(.udp, p)
+            let target = LinuxPort(.tcp, p)
             for _ in 0..<1800 {
                 guard serverSession != nil else {
                     status = "Server session ended. Open Console to read the error."
-                    break
+                    return
                 }
                 if network.ports.contains(where: { $0.id == target }) {
-                    let failure = network.setForwarding(target, enabled: true)
-                    status = failure == nil ? "UDP forwarding requested. Test Minecraft after server startup." : "Forwarding failed; check Network panel."
-                    break
+                    status = requestForwarding(p)
+                    return
                 }
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
+            status = "TCP listener not detected. Open Console; use Forward ports after startup."
         }
+    }
+
+    private func requestForwarding(_ port: UInt16) -> String {
+        let media: UInt16 = port == UInt16.max ? port - 1 : port + 1
+        let network = services.system.network
+        let signalingError = network.setForwarding(LinuxPort(.tcp, port), enabled: true)
+        let mediaError = network.setForwarding(LinuxPort(.udp, media), enabled: true)
+        if signalingError != nil || mediaError != nil {
+            return "Could not forward TCP \(port) and UDP \(media). Inspect Network or try another join port."
+        }
+        return "Requested TCP \(port) and UDP \(media). Join using port \(port) when Console reports ready."
     }
 
     private static func shellQuote(_ value: String) -> String {
@@ -277,21 +288,34 @@ struct MCIPAPanel: View {
                     pass
     PY
     stage="saving server settings"
-    python3 - "$1" "$2" "$4" "$5" <<'PY'
-    import pathlib, shutil, sys, yaml
+    python3 - "$1" "$2" "$4" "$5" "$7" <<'PY'
+    import ipaddress, pathlib, shutil, sys, yaml
     path = pathlib.Path("pnx.yml")
     data = yaml.safe_load(path.read_text()) if path.exists() else {}
     if data is None:
         data = {}
     if not isinstance(data, dict):
         raise SystemExit("pnx.yml must contain YAML settings. Repair it before retrying.")
-    for key in ("config", "settings", "gameplay-settings"):
+    for key in ("config", "settings", "gameplay-settings", "network-settings"):
         if data.get(key) is None:
             data[key] = {}
         if not isinstance(data[key], dict):
             raise SystemExit("Invalid settings section in pnx.yml: " + key)
     data["config"].setdefault("version", "3.0.2")
     data["settings"].update(ip=sys.argv[1], port=int(sys.argv[2]), maxPlayers=int(sys.argv[3]), motd=sys.argv[4], xboxAuth=True)
+    # NetherNet first contacts TCP, then negotiates a separate fixed UDP media port.
+    # The guest's emulated NIC address is not reachable by iPhone/LAN clients.
+    listen_port = int(sys.argv[2])
+    media_port = listen_port + 1 if listen_port < 65535 else 65534
+    addr = str(ipaddress.IPv4Address(sys.argv[5]))
+    network = data["network-settings"]
+    network["enableQuery"] = False
+    if network.get("nethernet") is None:
+        network["nethernet"] = {}
+    if not isinstance(network["nethernet"], dict):
+        raise SystemExit("Invalid settings section in pnx.yml: network-settings.nethernet")
+    network["nethernet"].update({"signalingMode": "builtin", "signalingPort": listen_port,
+        "udpPort": media_port, "advertise-addresses": [addr], "stun-servers": []})
     data["gameplay-settings"].setdefault("gamemode", 0)
     data["gameplay-settings"].setdefault("viewDistance", 4)
     if path.exists():

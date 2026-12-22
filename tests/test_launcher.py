@@ -46,9 +46,9 @@ class Launcher(unittest.TestCase):
         path=self.bin/name
         path.write_text("#!/bin/sh\n"+body+"\n")
         path.chmod(0o755)
-    def launch(self, protocol, corrupt=False):
+    def launch(self, protocol, corrupt=False, port="19222", address="192.168.1.25"):
         env = dict(os.environ, HOME=str(self.root), PYTHONPATH=str(self.root), CORRUPT="1" if corrupt else "")
-        return subprocess.run(["/bin/sh","-c",self.script,"mcipa","0.0.0.0","19222","512","4","Sam Demo",protocol],env=env,text=True,capture_output=True)
+        return subprocess.run(["/bin/sh","-c",self.script,"mcipa","0.0.0.0",port,"512","4","Sam Demo",protocol,address],env=env,text=True,capture_output=True)
     def test_two_profiles_config_cache_and_legacy_world(self):
         self.assertIn('private var protocolID = "2225"',SWIFT)
         self.assertIn('(protocolID == "2259" ? "2259" : "2225")',SWIFT)
@@ -66,7 +66,16 @@ class Launcher(unittest.TestCase):
             self.assertEqual((folder/("powernukkitx-"+version+".jar")).read_text(),version)
             settings=yaml.safe_load((folder/"pnx.yml").read_text())["settings"]
             self.assertEqual([settings[x] for x in ("ip","port","motd","maxPlayers")],["0.0.0.0",19222,"Sam Demo",4])
-            self.assertEqual(self.launch(proto).returncode,0)
+            net = yaml.safe_load((folder/"pnx.yml").read_text())["network-settings"]
+            self.assertFalse(net["enableQuery"])
+            self.assertEqual(net["nethernet"]["signalingPort"],19222)
+            self.assertEqual(net["nethernet"]["udpPort"],19223)
+            self.assertEqual(net["nethernet"]["advertise-addresses"],["192.168.1.25"])
+            self.assertEqual(self.launch(proto,port="65535",address="127.0.0.1").returncode,0)
+            net2=yaml.safe_load((folder/"pnx.yml").read_text())["network-settings"]["nethernet"]
+            self.assertEqual((net2["signalingPort"],net2["udpPort"],net2["advertise-addresses"]),(65535,65534,["127.0.0.1"]))
+            self.assertIn("setForwarding(LinuxPort(.tcp, port)",SWIFT)
+            self.assertIn("setForwarding(LinuxPort(.udp, media)",SWIFT)
         self.assertEqual(len((self.root/"urls").read_text().splitlines()),2)
         self.assertEqual((newer/"powernukkitx.jar").read_text(),"unrelated legacy file")
         self.assertEqual(marker.read_text(),"unchanged")
